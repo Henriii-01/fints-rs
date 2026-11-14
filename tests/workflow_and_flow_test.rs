@@ -110,8 +110,8 @@ fn bank_ops_dispatch_generic_blz() {
 fn bank_ops_dispatch_deutsche_bank() {
     let bank = bank_ops("50070010").expect("Deutsche Bank BLZ should resolve");
     assert!(
-        matches!(bank, AnyBank::DeutscheBank(_)),
-        "BLZ 50070010 must map to DeutscheBank"
+        matches!(bank, AnyBank::Generic(_)),
+        "BLZ 50070010 must map to GenericBank"
     );
     assert_eq!(bank.config().blz.as_str(), "50070010");
 }

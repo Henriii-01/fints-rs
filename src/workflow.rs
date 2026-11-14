@@ -12,10 +12,8 @@ use crate::banks::BankConfig;
 use crate::error::{FinTSError, Result};
 use crate::protocol::*;
 use crate::types::*;
-use crate::workflow::deutsche_bank::DeutscheBank;
 use crate::workflow::ing::Ing;
 
-mod deutsche_bank;
 mod ing;
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -377,10 +375,24 @@ impl BankOps for GenericBank {
             sync_dialog = sync_dialog.with_system_id(sid);
         }
         let (synced, _) = sync_dialog.sync().await?;
-        let (sync_params, sys_id) = synced.end().await?;
+        let (mut sync_params, sys_id) = synced.end().await?;
 
         let sys_id = if sys_id.is_assigned() { sys_id }
             else { system_id.cloned().unwrap_or_else(SystemId::unassigned) };
+
+        // If no TAN medium was selected yet, query available media via HKTAB
+        if sync_params.selected_tan_medium.is_none() {
+            let tab_dialog = self
+                .new_dialog(username, pin, product_id)?
+                .with_system_id(&sys_id)
+                .with_params(&sync_params);
+
+            if let Ok(media) = tab_dialog.query_tan_media().await {
+                if let Some(first) = media.first() {
+                    sync_params.selected_tan_medium = Some(TanMediumName::new(first));
+                }
+            }
+        }
 
         let dialog = self.new_dialog(username, pin, product_id)?
             .with_system_id(&sys_id)
@@ -491,7 +503,6 @@ impl BankOps for GenericBank {
 pub enum AnyBank {
     Dkb(Dkb),
     Ing(Ing),
-    DeutscheBank(DeutscheBank),
     Generic(GenericBank),
 }
 
@@ -500,7 +511,6 @@ impl AnyBank {
         match self {
             AnyBank::Dkb(b) => b.config(),
             AnyBank::Ing(b) => b.config(),
-            AnyBank::DeutscheBank(b) => b.config(),
             AnyBank::Generic(b) => b.config(),
         }
     }
@@ -517,7 +527,6 @@ impl AnyBank {
         match self {
             AnyBank::Dkb(b) => b.initiate(username, pin, product_id, system_id, target_iban, target_bic).await,
             AnyBank::Ing(b) => b.initiate(username, pin, product_id, system_id, target_iban, target_bic).await,
-            AnyBank::DeutscheBank(b) => b.initiate(username, pin, product_id, system_id, target_iban, target_bic).await,
             AnyBank::Generic(b) => b.initiate(username, pin, product_id, system_id, target_iban, target_bic).await,
         }
     }
@@ -531,7 +540,6 @@ impl AnyBank {
         match self {
             AnyBank::Dkb(b) => b.fetch(dialog, account, days).await,
             AnyBank::Ing(b) => b.fetch(dialog, account, days).await,
-            AnyBank::DeutscheBank(b) => b.fetch(dialog, account, days).await,
             AnyBank::Generic(b) => b.fetch(dialog, account, days).await,
         }
     }
@@ -544,7 +552,6 @@ impl AnyBank {
         match self {
             AnyBank::Dkb(b) => b.fetch_holdings(dialog, account).await,
             AnyBank::Ing(b) => b.fetch_holdings(dialog, account).await,
-            AnyBank::DeutscheBank(b) => b.fetch_holdings(dialog, account).await,
             AnyBank::Generic(b) => b.fetch_holdings(dialog, account).await,
         }
     }
@@ -601,9 +608,6 @@ pub fn bank_ops(blz: &str) -> Result<AnyBank> {
     match blz {
         "12030000" => Ok(AnyBank::Dkb(Dkb::new())),
         "50010517" => Ok(AnyBank::Ing(Ing::new(config))),
-        _ if config.url.as_str().contains("deutsche-bank.de") => {
-            Ok(AnyBank::DeutscheBank(DeutscheBank::new(config)))
-        }
         _ => Ok(AnyBank::Generic(GenericBank::new(config))),
     }
 }
